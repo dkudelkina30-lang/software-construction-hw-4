@@ -1,0 +1,82 @@
+services:
+  rabbitmq:
+    image: rabbitmq:3-management
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  orders-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: orders
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - orders-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d orders"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  payments-db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: payments
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+    volumes:
+      - payments-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d payments"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  orders:
+    build: ./src/Orders
+    environment:
+      ConnectionStrings__Db: "Host=orders-db;Database=orders;Username=postgres;Password=postgres;Maximum Pool Size=20"
+      RabbitMq__Host: rabbitmq
+    ports:
+      - "5001:8080"
+    depends_on:
+      orders-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: on-failure
+
+  payments:
+    build: ./src/Payments
+    environment:
+      ConnectionStrings__Db: "Host=payments-db;Database=payments;Username=postgres;Password=postgres;Maximum Pool Size=20"
+      RabbitMq__Host: rabbitmq
+    ports:
+      - "5002:8080"
+    depends_on:
+      payments-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+    restart: on-failure
+
+  gateway:
+    build: ./src/Gateway
+    environment:
+      ReverseProxy__Clusters__orders__Destinations__main__Address: "http://orders:8080"
+      ReverseProxy__Clusters__payments__Destinations__main__Address: "http://payments:8080"
+    ports:
+      - "8000:8080"
+    depends_on:
+      - orders
+      - payments
+
+volumes:
+  orders-data:
+  payments-data:
